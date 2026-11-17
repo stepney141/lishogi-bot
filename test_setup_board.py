@@ -5,6 +5,7 @@ from queue import Queue
 from unittest.mock import Mock
 
 import pytest
+import requests
 import shogi
 
 import engine_wrapper
@@ -59,9 +60,14 @@ def test_gote_moves_first_in_a_chushogi_position_where_gote_starts(monkeypatch):
     engine.search_for.return_value = ("8a9b", None)
     monkeypatch.setattr(engine_wrapper, "create_engine", lambda _: engine)
     monkeypatch.setattr(lishogi_bot, "terminated", False)
+    monkeypatch.setattr(lishogi_bot.time, "sleep", lambda _: None)
     api = Mock(baseUrl="https://lishogi.invalid/")
-    api.get_ongoing_games.return_value = []
-    api.get_game_stream.return_value.iter_lines.return_value = iter([json.dumps(full).encode()])
+    stream = api.get_game_stream.return_value
+    stream.iter_lines.return_value = iter([json.dumps(full).encode()])
+    # After the scripted stream ends, the reconnection finds no game, which ends the worker.
+    missing = requests.Response()
+    missing.status_code = 404
+    api.get_game_stream.side_effect = [stream, requests.exceptions.HTTPError(response=missing)]
     control = Queue()
     config = {"engine": {"ponder": False}, "abort_time": 20}
 

@@ -85,11 +85,10 @@ def watch_game_stream(li, game_id):
                 return
             if is_final(error) and error.response.status_code != 429:
                 raise
-        if terminated or game_id not in (game["gameId"] for game in li.get_ongoing_games()):
-            logger.info("Game %s is no longer active; closing stream", game_id)
-            return
-        logger.warning("Reconnecting game stream %s", game_id)
-        time.sleep(1)
+        # Every new stream starts with gameFull, whose state tells run_game whether the game has ended.
+        if not terminated:
+            logger.warning("Reconnecting game stream %s", game_id)
+            time.sleep(1)
 
 
 def do_correspondence_ping(control_queue, period):
@@ -350,7 +349,6 @@ def run_game(li, game_id, control_queue, user_profile, config, challenge_queue, 
         correspondence_disconnect_time = 0
 
         while not terminated:
-            move_attempted = False
             try:
                 if first_move:
                     upd = game.state
@@ -400,7 +398,6 @@ def run_game(li, game_id, control_queue, user_profile, config, challenge_queue, 
                             best_move, ponder_move = choose_move_time(engine, board, game, 1000)
                         else:
                             best_move, ponder_move = get_pondering_result(engine, game, board, ponder_thread, ponder_usi)
-                            move_attempted = True
                             if best_move is None:
                                 best_move, ponder_move = play_midgame_move(engine, board, upd["btime"], upd["wtime"], move_overhead, start_time, logger, game)
                                 if best_move is None:
@@ -428,10 +425,7 @@ def run_game(li, game_id, control_queue, user_profile, config, challenge_queue, 
                             li.abort(game.id)
                         break
             except (HTTPError, ReadTimeout, RemoteDisconnected, ChunkedEncodingError, ConnectionError):
-                if move_attempted:
-                    continue
-                if game.id not in (ongoing_game["gameId"] for ongoing_game in li.get_ongoing_games()):
-                    break
+                continue
             except StopIteration:
                 break
 
