@@ -314,6 +314,7 @@ def run_game(li, game_id, control_queue, user_profile, config, challenge_queue, 
     except StopIteration:
         control_queue.put_nowait({"type": "free_process", "gameId": game_id})
         return
+    initial_received_at = time.perf_counter_ns()
     logger.debug(initial_state)
     game = model.Game(initial_state, user_profile["username"], li.baseUrl, config.get("abort_time", 20))
 
@@ -352,9 +353,11 @@ def run_game(li, game_id, control_queue, user_profile, config, challenge_queue, 
             try:
                 if first_move:
                     upd = game.state
+                    received_at = initial_received_at
                     first_move = False
                 else:
                     binary_chunk = next(lines)
+                    received_at = time.perf_counter_ns()
                     upd = json.loads(binary_chunk.decode("utf-8")) if binary_chunk else None
 
                 if upd and upd["type"] == "gameFull":
@@ -384,7 +387,7 @@ def run_game(li, game_id, control_queue, user_profile, config, challenge_queue, 
                                 print_move_number(game.state["fairyMoves"])
                             else:
                                 print_move_number(game.state["moves"])
-                        start_time = time.perf_counter_ns()
+                        start_time = received_at
                         fake_thinking(config, board, game)
                         correspondence_disconnect_time = correspondence_cfg.get("disconnect_time", 300)
 
@@ -448,10 +451,20 @@ def run_game(li, game_id, control_queue, user_profile, config, challenge_queue, 
     control_queue.put_nowait({"type": "free_process", "gameId": game_id})
 
 
+def effective_byoyomi(btime, wtime, board, start_time, byo):
+    """Cap byoyomi to the side to move's remaining clock when a turn resumes mid-byoyomi."""
+    if byo <= 0:
+        return byo
+    own_time = btime if board.turn == shogi.BLACK else wtime
+    elapsed_ms = int((time.perf_counter_ns() - start_time) / 1000000)
+    return max(1, min(byo, own_time - elapsed_ms))
+
+
 def play_midgame_move(engine, board, btime, wtime, move_overhead, start_time, logger, game):
+    byo = effective_byoyomi(btime, wtime, board, start_time, game.state["byo"])
     btime, wtime = adjust_game_time(btime, wtime, board, move_overhead, start_time)
     logger.info(f"Searching for btime {btime} wtime {wtime}")
-    best_move, ponder_move = engine.search_with_ponder(game, board, btime, wtime, game.state["binc"], game.state["winc"], game.state["byo"])
+    best_move, ponder_move = engine.search_with_ponder(game, board, btime, wtime, game.state["binc"], game.state["winc"], byo)
     return best_move, ponder_move
 
 
